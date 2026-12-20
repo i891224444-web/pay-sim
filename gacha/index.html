@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>課金抽卡模擬器</title>
+  <style>
+    :root { --bg:#0f1218; --card:#181d27; --acc:#4f8cff; --gold:#f5c542; --txt:#e8ecf3; --mut:#9aa4b8; }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--txt); padding:16px; }
+    .app { max-width:520px; margin:0 auto; display:grid; gap:12px; }
+    .card { background:var(--card); border-radius:12px; padding:14px; border:1px solid #262e3d; }
+    .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+    .bar { height:10px; background:#273042; border-radius:999px; overflow:hidden; margin-top:6px; }
+    .bar > i { display:block; height:100%; background:linear-gradient(90deg,var(--acc),var(--gold)); width:0%; transition:.25s; }
+    .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px; }
+    button, .btn { cursor:pointer; border:0; border-radius:10px; padding:10px 12px; font-weight:600; color:#fff; background:var(--acc); text-decoration:none; display:inline-block; font-size:14px; }
+    button.sec, .btn.sec { background:#2a3346; color:var(--txt); }
+    button.gold { background:#b8860b; }
+    button.danger { background:#7f2d38; }
+    .pack { text-align:left; display:grid; gap:4px; }
+    .muted { color:var(--mut); font-size:13px; }
+    .log { max-height:170px; overflow:auto; font-size:13px; display:grid; gap:6px; }
+    .tag { font-size:12px; padding:2px 8px; border-radius:999px; background:#26324a; color:var(--gold); }
+    .tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="row">
+    <a class="btn sec" href="../">← 回遊戲大廳</a>
+    <strong class="muted">課金抽卡模擬器</strong>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div><span class="tag" id="vipBadge">VIP 0</span> <strong id="gemText">0 鑽</strong></div>
+      <div class="muted">累計：<span id="spentText">$0</span></div>
+    </div>
+    <div class="bar"><i id="vipBar"></i></div>
+    <div class="muted" id="vipHint" style="margin-top:6px;"></div>
+  </div>
+
+  <div class="tabs">
+    <button class="sec" onclick="setTab('shop')">商城儲值</button>
+    <button class="sec" onclick="setTab('gacha')">十連抽卡</button>
+    <button class="sec" onclick="setTab('log')">帳本紀錄</button>
+  </div>
+
+  <div class="card" id="panel"></div>
+
+  <div class="card row">
+    <span class="muted">純本地模擬，無真實金流</span>
+    <button class="danger" onclick="resetSave()">一鍵重置</button>
+  </div>
+</div>
+
+<script>
+const KEY = 'gacha_sim_save_v1';
+const PACKS = [
+  { id:'p1', name:'微課禮包', price:30, gems:300, vip:30 },
+  { id:'p2', name:'月卡補給', price:150, gems:1800, vip:150 },
+  { id:'p3', name:'進階禮包', price:600, gems:6800, vip:600 },
+  { id:'p4', name:'尊榮海景', price:1500, gems:18000, vip:1500 },
+];
+const VIP_STEPS = [0, 100, 500, 1500, 4000, 10000];
+
+const defaultState = () => ({
+  spent: 0, gems: 0, vipExp: 0, pity: 0,
+  firstBuy: {}, tab: 'shop', logs: [], pulls: { SSR:0, SR:0, R:0 }
+});
+
+let state = load();
+function load() {
+  try { return { ...defaultState(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
+  catch { return defaultState(); }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); render(); }
+
+function getVip() {
+  let lv = 0;
+  for (let i = 0; i < VIP_STEPS.length; i++) if (state.vipExp >= VIP_STEPS[i]) lv = i;
+  const cur = VIP_STEPS[lv] ?? 0;
+  const next = VIP_STEPS[lv + 1] ?? cur + 5000;
+  const pct = Math.min(100, Math.round(((state.vipExp - cur) / Math.max(1, next - cur)) * 100));
+  return { lv, pct, next };
+}
+
+function addLog(msg) {
+  state.logs.unshift(`[${new Date().toLocaleTimeString()}] ${msg}`);
+  state.logs = state.logs.slice(0, 40);
+}
+
+function buyPack(id) {
+  const p = PACKS.find(x => x.id === id);
+  if (!p) return;
+  const isFirst = !state.firstBuy[id];
+  const mult = isFirst ? 2 : 1;
+  state.firstBuy[id] = true;
+  state.spent += p.price;
+  state.gems += p.gems * mult;
+  state.vipExp += p.vip;
+  addLog(`儲值「${p.name}」$${p.price} → +${(p.gems*mult).toLocaleString()} 鑽${isFirst?' (首儲雙倍)':''}`);
+  save();
+}
+
+function pull(times) {
+  const cost = times * 160;
+  if (state.gems < cost) return alert('鑽石不足，先去商城儲值吧！');
+  state.gems -= cost;
+  let got = [];
+  for (let i = 0; i < times; i++) {
+    state.pity++;
+    const r = Math.random();
+    let rarity = 'R';
+    if (state.pity >= 50 || r < 0.04) { rarity = 'SSR'; state.pity = 0; }
+    else if (r < 0.22) rarity = 'SR';
+    state.pulls[rarity]++;
+    got.push(rarity);
+  }
+  addLog(`${times}連抽：${got.join(' ')}（保底計數 ${state.pity}/50）`);
+  save();
+}
+
+function setTab(t) { state.tab = t; render(); }
+function resetSave() { if (confirm('確定要清空所有模擬紀錄？')) { state = defaultState(); save(); } }
+
+function render() {
+  const vip = getVip();
+  document.getElementById('vipBadge').textContent = `VIP ${vip.lv}`;
+  document.getElementById('gemText').textContent = `${state.gems.toLocaleString()} 鑽`;
+  document.getElementById('spentText').textContent = `$${state.spent.toLocaleString()}`;
+  document.getElementById('vipBar').style.width = `${vip.pct}%`;
+  document.getElementById('vipHint').textContent = `VIP 經驗 ${state.vipExp} / ${vip.next}（特權：VIP2 解鎖百連）`;
+
+  const panel = document.getElementById('panel');
+  if (state.tab === 'shop') {
+    panel.innerHTML = `<strong>禮包商城</strong><div class="grid">` + PACKS.map(p => {
+      const first = !state.firstBuy[p.id];
+      return `<button class="pack" onclick="buyPack('${p.id}')">
+        <div>${p.name} ${first ? '<span class="tag">首儲x2</span>' : ''}</div>
+        <div class="muted">$${p.price} → ${(p.gems*(first?2:1)).toLocaleString()} 鑽</div>
+      </button>`;
+    }).join('') + `</div>`;
+  } else if (state.tab === 'gacha') {
+    const can100 = vip.lv >= 2;
+    panel.innerHTML = `
+      <div class="row"><strong>卡池抽獎</strong><span class="muted">保底 ${state.pity}/50</span></div>
+      <div class="muted" style="margin:6px 0 10px;">SSR ${state.pulls.SSR} / SR ${state.pulls.SR} / R ${state.pulls.R}</div>
+      <div class="row">
+        <button onclick="pull(1)">單抽 (160)</button>
+        <button class="gold" onclick="pull(10)">十連 (1,600)</button>
+        <button class="${can100?'gold':'sec'}" onclick="${can100?'pull(100)':'alert(\'需要 VIP 2\')'}">百連 (16,000)</button>
+      </div>`;
+  } else {
+    panel.innerHTML = `<strong>操作帳本</strong><div class="log" style="margin-top:8px;">` +
+      (state.logs.length ? state.logs.map(x => `<div>${x}</div>`).join('') : '<div class="muted">尚無紀錄</div>') + `</div>`;
+  }
+}
+render();
+</script>
+</body>
+</html>
