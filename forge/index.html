@@ -1,1 +1,127 @@
 
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>敲槌強化模擬器</title>
+  <style>
+    :root { --bg:#121016; --card:#1e1924; --acc:#ff7a45; --gold:#f5c542; --ok:#38c172; --bad:#ef5350; --txt:#f1edf7; --mut:#a89eb8; }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--txt); padding:16px; }
+    .app { max-width:520px; margin:0 auto; display:grid; gap:12px; }
+    .card { background:var(--card); border-radius:12px; padding:14px; border:1px solid #32293d; }
+    .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+    .big { font-size:36px; font-weight:800; color:var(--gold); text-align:center; margin:8px 0; }
+    button, .btn { cursor:pointer; border:0; border-radius:10px; padding:10px 14px; font-weight:600; color:#fff; background:var(--acc); text-decoration:none; display:inline-block; font-size:14px; }
+    button.sec, .btn.sec { background:#31283d; color:var(--txt); }
+    button.gold { background:#b8860b; }
+    button.danger { background:#7f2d38; }
+    .muted { color:var(--mut); font-size:13px; }
+    .log { max-height:160px; overflow:auto; font-size:13px; display:grid; gap:6px; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="row">
+    <a class="btn sec" href="../">← 回遊戲大廳</a>
+    <strong class="muted">敲槌強化模擬器</strong>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div><strong>神裝長劍</strong></div>
+      <div class="muted">剩餘槌子：<strong id="hammers">100</strong></div>
+    </div>
+    <div class="big" id="lvText">+0</div>
+    <div class="row" style="justify-content:center; margin-bottom:10px;">
+      <span class="muted" id="rateText">成功率：100%</span>
+      <span class="muted" id="protText">｜保護石：0</span>
+    </div>
+    <div class="row" style="justify-content:center;">
+      <button onclick="hit(false)">直接敲 (1槌)</button>
+      <button class="gold" onclick="hit(true)">保護敲 (1槌+1石)</button>
+      <button class="sec" onclick="buyPack()">模擬補貨 (+50槌/+5石)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <strong>戰績統計</strong>
+      <span class="muted" id="statText">最高 +0｜累計花費 $0</span>
+    </div>
+    <div class="log" id="logBox" style="margin-top:8px;"></div>
+  </div>
+
+  <div class="card row">
+    <span class="muted">純本地模擬，無真實金流</span>
+    <button class="danger" onclick="resetSave()">重置紀錄</button>
+  </div>
+</div>
+
+<script>
+const KEY = 'forge_sim_save_v1';
+const defaultState = () => ({ lv:0, maxLv:0, hammers:100, stones:5, spent:0, logs:[] });
+let state = load();
+function load() {
+  try { return { ...defaultState(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
+  catch { return defaultState(); }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); render(); }
+function addLog(m) { state.logs.unshift(m); state.logs = state.logs.slice(0, 30); }
+
+function getRate(lv) {
+  if (lv < 3) return 100;
+  if (lv < 6) return 75;
+  if (lv < 9) return 50;
+  if (lv < 12) return 30;
+  return 15;
+}
+
+function hit(useStone) {
+  if (state.hammers < 1) return alert('槌子用完了，先按模擬補貨！');
+  if (useStone && state.stones < 1) return alert('保護石不足！');
+  state.hammers -= 1;
+  if (useStone) state.stones -= 1;
+
+  const rate = getRate(state.lv);
+  const ok = Math.random() * 100 < rate;
+  if (ok) {
+    state.lv += 1;
+    if (state.lv > state.maxLv) state.maxLv = state.lv;
+    addLog(`✅ 成功！強化至 +${state.lv}（機率 ${rate}%）`);
+  } else {
+    if (useStone || state.lv <= 3) {
+      addLog(`🛡️ 失敗，裝備停留在 +${state.lv}${useStone ? '（保護石生效）' : ''}`);
+    } else {
+      state.lv -= 1;
+      addLog(`💥 失敗掉級！退回 +${state.lv}（機率 ${rate}%）`);
+    }
+  }
+  save();
+}
+
+function buyPack() {
+  state.hammers += 50;
+  state.stones += 5;
+  state.spent += 300;
+  addLog(`💳 模擬儲值 $300 → +50 槌、+5 保護石`);
+  save();
+}
+
+function resetSave() { if (confirm('確定要清空強化紀錄？')) { state = defaultState(); save(); } }
+
+function render() {
+  document.getElementById('lvText').textContent = `+${state.lv}`;
+  document.getElementById('hammers').textContent = state.hammers;
+  document.getElementById('rateText').textContent = `成功率：${getRate(state.lv)}%`;
+  document.getElementById('protText').textContent = `｜保護石：${state.stones}`;
+  document.getElementById('statText').textContent = `最高 +${state.maxLv}｜累計花費 $${state.spent.toLocaleString()}`;
+  document.getElementById('logBox').innerHTML = state.logs.length
+    ? state.logs.map(x => `<div>${x}</div>`).join('')
+    : '<div class="muted">尚無敲槌紀錄</div>';
+}
+render();
+</script>
+</body>
+</html>
